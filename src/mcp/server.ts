@@ -17,7 +17,7 @@ import { AUDIO_FORMATS, FORMAT_INFO, formatFromName, withExt, type AudioFormat, 
 import { NEXUS_MUSIC, NEXUS_SFX, nexusSfxDef, nexusSong } from '../game/nexus';
 import { OUT_DIR, ROOT, readJsonFile, readWavFile, resolveOut, writeAudioFile, writeJsonFile } from '../node/io';
 
-const server = new McpServer({ name: 'synthforge', version: '0.2.0' });
+const server = new McpServer({ name: 'synthforge', version: '0.3.0' });
 
 const text = (v: unknown) => ({ content: [{ type: 'text' as const, text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }] });
 const fail = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: `error: ${(e as Error).message}` }] });

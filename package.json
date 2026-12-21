@@ -1,6 +1,6 @@
 {
   "name": "synthforge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Synthesize sounds, game effects and whole tracks from nothing - no samples, no recordings. Pure TypeScript DSP core, CLI, MCP server and web UI.",
   "private": true,
   "type": "module",
