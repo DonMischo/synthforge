@@ -1,12 +1,16 @@
 import {
-  BANK, FAMILIES, SCALES, SFX_KINDS, STYLES, TONE_WAVES, WAVE_NAMES, encodeWav, listPatches, midiToName, noteToMidi, parseToneList, singleCycle, trackNotes,
+  BANK, FAMILIES, SCALES, SFX_KINDS, STYLES, TONE_WAVES, WAVE_NAMES, listPatches, midiToName, noteToMidi, parseToneList, singleCycle, trackNotes,
   type ComposeOpts, type Patch, type Song, type Stereo,
 } from '../src/core';
 import { NEXUS_MUSIC, NEXUS_SFX, nexusSfxDef } from '../src/game/nexus';
 import { Player, downloadBlob } from './audio';
+import { exportAudio, exportLabel, mountExport } from './export';
 import { asStereo, call, type Rendered } from './rpc';
 import { applyStatic, mountLangSelect, onLangChange, setVars, t, tOr } from './i18n';
+import { getTheme, mountThemeSelect } from './theme';
 import type { Key } from './locales';
+
+document.documentElement.dataset.theme = getTheme();
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const player = new Player();
@@ -26,7 +30,11 @@ const guard = <A extends unknown[]>(fn: (...a: A) => Promise<void> | void) => as
 };
 const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const hue = (name: string) => { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
-const wavBytes = (st: Stereo) => encodeWav(st.l, st.r, st.sr, 'pcm16');
+/** downloads `st` in the export format chosen in the top bar */
+async function saveAudio(st: Stereo, base: string): Promise<void> {
+  toast(t('toast.encoding', { format: exportLabel() }));
+  await exportAudio(st, base.replace(/[^\w.-]+/g, '_'));
+}
 
 function fit(c: HTMLCanvasElement): CanvasRenderingContext2D {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -258,7 +266,7 @@ $('playNote').addEventListener('click', playSelected);
 $('exportNote').addEventListener('click', guard(async () => {
   const note = $<HTMLSelectElement>('noteSel').value;
   const st = await renderNoteFor(note);
-  downloadBlob(`${(sel!.id ?? 'patch').replace(/[^\w.-]/g, '_')}_${note}.wav`, wavBytes(st), 'audio/wav');
+  await saveAudio(st, `${sel!.id ?? 'patch'}_${note}`);
 }));
 $('applyJson').addEventListener('click', guard(() => {
   const p = JSON.parse($<HTMLTextAreaElement>('patchJson').value) as Patch;
@@ -359,7 +367,7 @@ function buildTone(): void {
     drawScope();
     player.shot(lastTone);
   }));
-  $('toneWav').addEventListener('click', () => { if (lastTone) downloadBlob(`tone_${$<HTMLInputElement>('toneHz').value.replace(/[^\w.]+/g, '_')}hz.wav`, wavBytes(lastTone), 'audio/wav'); else toast(t('toast.generateFirst'), true); });
+  $('toneWav').addEventListener('click', guard(async () => { if (lastTone) await saveAudio(lastTone, `tone_${$<HTMLInputElement>('toneHz').value}hz`); else toast(t('toast.generateFirst'), true); }));
 }
 
 let sfxMeta: { secs: string; sr: number; layers: number } | null = null;
@@ -386,7 +394,7 @@ $('sfxGo').addEventListener('click', guard(async () => {
 }));
 $('sfxDice').addEventListener('click', () => { $<HTMLInputElement>('sfxSeed').value = String(1 + Math.floor(Math.random() * 9999)); $('sfxGo').click(); });
 $('sfxReplay').addEventListener('click', () => { if (lastSfx) { setScope(lastSfx); drawScope(); player.shot(lastSfx); } });
-$('sfxWav').addEventListener('click', () => { if (lastSfx) downloadBlob(`${lastSfxName}.wav`, wavBytes(lastSfx), 'audio/wav'); else toast(t('toast.generateFirst'), true); });
+$('sfxWav').addEventListener('click', guard(async () => { if (lastSfx) await saveAudio(lastSfx, lastSfxName); else toast(t('toast.generateFirst'), true); }));
 $('sfxRender').addEventListener('click', guard(async () => {
   const def = JSON.parse($<HTMLTextAreaElement>('sfxJson').value);
   const r = await call<Rendered<{ def: unknown }>>('sfx', { def, seed: Number($<HTMLInputElement>('sfxSeed').value) || 1, sr: SR });
@@ -585,7 +593,7 @@ $('tPlay').addEventListener('click', togglePlay);
 $('tStop').addEventListener('click', () => { player.stopTransport(false); cursor = 0; updateTransportUi(); });
 $('compose').addEventListener('click', guard(() => composeWith(readComposeOpts())));
 $('cDice').addEventListener('click', () => { $<HTMLInputElement>('cSeed').value = String(1 + Math.floor(Math.random() * 9999)); $('compose').click(); });
-$('dlWav').addEventListener('click', () => { if (audio) downloadBlob(`${(song?.title ?? 'song').replace(/[^\w.-]+/g, '_')}.wav`, wavBytes(audio), 'audio/wav'); });
+$('dlWav').addEventListener('click', guard(async () => { if (audio) await saveAudio(audio, song?.title ?? 'song'); }));
 $('dlJson').addEventListener('click', () => { if (song) downloadBlob(`${(song.title ?? 'song').replace(/[^\w.-]+/g, '_')}.json`, JSON.stringify(song, null, 1), 'application/json'); });
 
 $('songApply').addEventListener('click', guard(async () => {
@@ -642,6 +650,8 @@ function frame(): void {
 // ---------------------------------------------------------------- boot
 setVars({ count: BANK.length });
 mountLangSelect($<HTMLSelectElement>('lang'));
+mountThemeSelect($<HTMLSelectElement>('theme'));
+mountExport($<HTMLSelectElement>('expFormat'), $<HTMLInputElement>('expMono'), ['exportNote', 'sfxWav', 'toneWav', 'dlWav'].map((id) => $(id)));
 buildChips();
 buildNoteSelect();
 buildPiano();

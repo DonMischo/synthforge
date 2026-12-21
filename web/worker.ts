@@ -1,6 +1,10 @@
 // All synthesis runs here, off the UI thread. It is the same core the CLI and the MCP server use,
 // so what you hear in the browser is byte-for-byte what they write to disk.
+/// <reference types="vite/client" />
 
+import mp3Wasm from 'wasm-media-encoders/wasm/mp3?url';
+import oggWasm from 'wasm-media-encoders/wasm/ogg?url';
+import { encodeAudio, type WasmSource } from '../src/codecs';
 import {
   autoBalance, composeSong, detectPitch, getPatch, makeSfx, mixReport, renderPatch, renderSfx, renderSong, renderTone,
   type ComposeOpts, type Patch, type SfxDef, type SfxKind, type Song, type Stereo,
@@ -14,10 +18,22 @@ function reply(id: number, result: Record<string, unknown>, st?: Stereo): void {
   ctx.postMessage({ id, result: st ? { ...result, l: st.l, r: st.r, sr: st.sr } : result }, st ? [st.l.buffer, st.r.buffer] : []);
 }
 
-ctx.onmessage = (e) => {
+// the MP3 and OGG encoders are separate files in the build, fetched the first time someone exports to them
+const webWasm: WasmSource = async (format) => {
+  const res = await fetch(format === 'mp3' ? mp3Wasm : oggWasm);
+  if (!res.ok) throw new Error(`could not load the ${format} encoder (${res.status})`);
+  return res.arrayBuffer();
+};
+
+ctx.onmessage = async (e) => {
   const { id, type, p } = e.data;
   try {
     switch (type) {
+      case 'encode': {
+        const enc = await encodeAudio({ l: p.l, r: p.r, sr: p.sr }, p.opts, webWasm);
+        ctx.postMessage({ id, result: enc }, [enc.bytes.buffer]);
+        break;
+      }
       case 'note': {
         const patch: Patch = typeof p.patch === 'string' ? getPatch(p.patch) : p.patch;
         reply(id, {}, renderPatch(patch, { note: p.note, dur: p.dur, vel: p.vel, sr: p.sr }));

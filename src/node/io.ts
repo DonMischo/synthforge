@@ -1,8 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { encodeWav, decodeWav, type WavFormat } from '../core/wav';
+import { formatFromName, type EncodeOpts } from '../core/encode';
 import type { Stereo } from '../core/types';
+import { encodeAudio, type WasmSource } from '../codecs';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const OUT_DIR = process.env.SYNTHFORGE_OUT ? resolve(process.env.SYNTHFORGE_OUT) : join(ROOT, 'out');
@@ -31,6 +34,25 @@ export function writeWavFile(path: string, st: Stereo, opts: { mono?: boolean; f
   } else bytes = encodeWav(st.l, st.r, st.sr, opts.format);
   writeFileSync(path, bytes);
   return path;
+}
+
+/** The MP3 and OGG encoder binaries, read from the wasm-media-encoders package. */
+export const nodeWasm: WasmSource = async (format) => {
+  const require = createRequire(import.meta.url);
+  return readFileSync(require.resolve(`wasm-media-encoders/wasm/${format}`));
+};
+
+/**
+ * Writes audio in any supported format. The format is `opts.format`, else the file extension, else WAV;
+ * the file gets that format's extension.
+ */
+export async function writeAudioFile(path: string, st: Stereo, opts: EncodeOpts = {}): Promise<string> {
+  const format = opts.format ?? formatFromName(path) ?? 'wav';
+  const enc = await encodeAudio(st, { ...opts, format }, nodeWasm);
+  const file = formatFromName(path) === format ? path : `${path.replace(/\.(wav|aiff?|flac|mp3|ogg|oga)$/i, '')}.${enc.ext}`;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, enc.bytes);
+  return file;
 }
 
 export function readWavFile(path: string): ReturnType<typeof decodeWav> {

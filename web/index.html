@@ -20,6 +20,11 @@
       <button class="nav" data-view="effects"><i>✦</i><span data-i18n="nav.effects">Effects</span></button>
       <button class="nav" data-view="composer"><i>♫</i><span data-i18n="nav.composer">Composer</span></button>
     </nav>
+    <div class="rail-export">
+      <label for="expFormat" data-i18n="export.title">Export format</label>
+      <div class="row"><select id="expFormat" class="input lang"></select>
+        <label class="exp-mono" title="Downmix exported files to one channel" data-i18n-title="export.monoTitle"><input id="expMono" type="checkbox" /> <span data-i18n="export.mono">Mono</span></label></div>
+    </div>
     <p class="fine" data-i18n-html="rail.fine.html"><b id="bankCount">…</b> tones, 0 samples.<br />Every sound is computed.</p>
   </aside>
 
@@ -33,6 +38,7 @@
       <div class="master">
         <label class="vol" title="Volume" data-i18n-title="vol.title"><span data-i18n="vol.label">Vol</span><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" /></label>
         <select id="lang" class="input lang" title="Language" data-i18n-title="lang.title" aria-label="Language" data-i18n-aria="lang.title"></select>
+        <select id="theme" class="input lang theme-pick" title="Theme" data-i18n-title="theme.title" aria-label="Theme" data-i18n-aria="theme.title"></select>
         <button id="panic" class="btn ghost" title="Stop all sound" data-i18n-title="stop.title" data-i18n="stop.btn">■ Stop</button>
       </div>
     </header>
@@ -50,7 +56,7 @@
         <div class="stack">
           <div class="card">
             <div class="card-head"><div><h2 id="patchName" data-i18n="patch.pick">Pick an instrument</h2><p id="patchMeta" class="muted"></p></div>
-              <div class="row"><button id="playNote" class="btn primary" data-i18n="btn.play">▶ Play</button><button id="exportNote" class="btn" data-i18n="btn.wav">WAV</button></div></div>
+              <div class="row"><button id="playNote" class="btn primary" data-i18n="btn.play">▶ Play</button><button id="exportNote" class="btn" title="Download in the export format chosen at the top" data-i18n-title="export.btnTitle">⤓ WAV</button></div></div>
             <div class="controls">
               <label><span data-i18n="ctl.note">Note</span> <select id="noteSel"></select></label>
               <label><span data-i18n="ctl.length">Length</span> <input id="dur" type="range" min="0.1" max="4" step="0.05" value="1" /><output id="durOut">1.0 s</output></label>
@@ -86,7 +92,7 @@
             <label><span data-i18n="fx.pitch">Pitch</span> <input id="sfxPitch" type="range" min="0.4" max="2.5" step="0.05" value="1" /><output id="sfxPitchOut">1.00×</output></label>
             <label><span data-i18n="ctl.length">Length</span> <input id="sfxLen" type="range" min="0.4" max="2.5" step="0.05" value="1" /><output id="sfxLenOut">1.00×</output></label>
           </div>
-          <div class="row wrap"><button id="sfxGo" class="btn primary" data-i18n="fx.go">▶ Generate &amp; play</button><button id="sfxReplay" class="btn" data-i18n="fx.replay">Replay</button><button id="sfxWav" class="btn" data-i18n="btn.wav">WAV</button></div>
+          <div class="row wrap"><button id="sfxGo" class="btn primary" data-i18n="fx.go">▶ Generate &amp; play</button><button id="sfxReplay" class="btn" data-i18n="fx.replay">Replay</button><button id="sfxWav" class="btn" title="Download in the export format chosen at the top" data-i18n-title="export.btnTitle">⤓ WAV</button></div>
           <p id="sfxInfo" class="muted mono"></p>
         </div>
         <div class="card">
@@ -103,7 +109,7 @@
           <label><span data-i18n="tone.sat">Saturation</span> <input id="toneSat" type="range" min="0" max="1" step="0.05" value="0.4" /><output id="toneSatOut">0.40</output></label>
           <label class="check"><input id="toneLoop" type="checkbox" /> <span data-i18n="tone.loop">Seamless loop</span></label>
         </div>
-        <div class="row wrap"><button id="toneGo" class="btn primary" data-i18n="tone.go">▶ Play tone</button><button id="toneWav" class="btn" data-i18n="btn.wav">WAV</button></div>
+        <div class="row wrap"><button id="toneGo" class="btn primary" data-i18n="tone.go">▶ Play tone</button><button id="toneWav" class="btn" title="Download in the export format chosen at the top" data-i18n-title="export.btnTitle">⤓ WAV</button></div>
         <p id="toneInfo" class="muted mono"></p>
         <p class="muted" data-i18n="tone.hint">Plays exactly the frequency you type. Laptop speakers cannot reproduce 40 Hz: raise the saturation and you hear its harmonics instead.</p>
       </div>
@@ -138,7 +144,7 @@
           <button id="tStop" class="btn round" disabled aria-label="Stop" data-i18n-aria="tr.stop">■</button>
           <span id="tTime" class="mono">0:00 / 0:00</span>
           <span class="spacer"></span>
-          <button id="dlWav" class="btn" disabled data-i18n="btn.wav">WAV</button>
+          <button id="dlWav" class="btn" disabled title="Download in the export format chosen at the top" data-i18n-title="export.btnTitle">⤓ WAV</button>
           <button id="dlJson" class="btn" disabled data-i18n="btn.json">JSON</button>
           <button id="report" class="btn ghost" disabled data-i18n="tr.report">Mix report</button>
         </div>

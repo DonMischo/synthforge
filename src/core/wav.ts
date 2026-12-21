@@ -1,11 +1,11 @@
 import { clamp } from './util';
 
-export type WavFormat = 'pcm16' | 'pcm24' | 'float32';
+export type WavFormat = 'pcm8' | 'pcm16' | 'pcm24' | 'float32';
 
 /** Encode mono (r omitted) or stereo audio as a RIFF/WAVE file. */
 export function encodeWav(l: Float32Array, r: Float32Array | null, sr: number, format: WavFormat = 'pcm16'): Uint8Array<ArrayBuffer> {
   const ch = r ? 2 : 1;
-  const bytes = format === 'pcm16' ? 2 : format === 'pcm24' ? 3 : 4;
+  const bytes = format === 'pcm8' ? 1 : format === 'pcm16' ? 2 : format === 'pcm24' ? 3 : 4;
   const dataLen = l.length * ch * bytes;
   const buf = new ArrayBuffer(44 + dataLen);
   const v = new DataView(buf);
@@ -27,7 +27,9 @@ export function encodeWav(l: Float32Array, r: Float32Array | null, sr: number, f
   for (let i = 0; i < l.length; i++) {
     for (let c = 0; c < ch; c++) {
       const x = clamp(c === 0 ? l[i] : r![i], -1, 1);
-      if (format === 'pcm16') {
+      if (format === 'pcm8') {
+        v.setUint8(o, Math.round(x * 127) + 128);
+      } else if (format === 'pcm16') {
         v.setInt16(o, Math.round(x * 32767), true);
       } else if (format === 'pcm24') {
         const s = Math.round(x * 8388607);

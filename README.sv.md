@@ -14,6 +14,7 @@ Ljud från ingenting. Instrument, spelljud och hela låtar beräknas av matemati
 | **Kompositör** | stilarna synthwave, cyberpunk, techno, ambient, orkestral, bossfight och dubstep (tempolåst wobble-bas, halvtidstrummor); ackord, bas, trummor, arpeggion, melodier; automatiskt balanserad mix; sömlösa loopar |
 | **Spelljud** | 54 effekttyper (laser, explosion, sköld, glitch, regn, jätterobotars förvandlingar, kaijiskrän, braams, reaktorbrus, sluss, ekolodspingar …) skapade utifrån ett frö; plus ett komplett exempelpaket för ett spel |
 | **Tongenerator** | exakta frekvenser: `tone 40`, ackord, glissandon, svävningar, distorsion så att en 40 Hz-sub hörs i små högtalare, sömlösa loopar |
+| **Export** | WAV (8/16/24 bitar, 32 bitar flyttal), AIFF och FLAC skrivs av kärnan själv; MP3 och OGG Vorbis via referenskodarna LAME och libvorbis kompilerade till WebAssembly. I CLI:t (`--format ogg`), MCP-servern och gränssnittet (exportformat i vänsterfältet) |
 | **MCP-server** | låter en assistent designa ljud, komponera, rendera och *mäta* resultatet |
 | **Webbgränssnitt** | ljudbläddrare med klaviatur, vågtabellvy, effektgenerator, kompositör med pianorulle och mixer; språk: engelska, tyska, franska, spanska, italienska och svenska |
 
@@ -29,12 +30,12 @@ Allt är deterministiskt: samma JSON ger samma samplingar i CLI:t, MCP-servern o
 npm install
 npm run dev          # webbgränssnitt på http://127.0.0.1:5273
 npm run electron     # bygger gränssnittet och öppnar det i skrivbordsskalet
-npm test             # 25 tester, bland annat ett riktigt MCP-utbyte
+npm test             # 29 tester, bland annat ett riktigt MCP-utbyte
 npx tsx src/cli.ts compose synthwave --bars 16 --seed 7 --json synth.json
 npm run dist         # installationsprogram för ditt system i release/
 ```
 
-CLI (`npm run cli -- <kommando>`): `note`, `sfx`, `tone`, `compose`, `song`, `analyze`, `list`, `game`. Utdata hamnar i `out/`.
+CLI (`npm run cli -- <kommando>`): `note`, `sfx`, `tone`, `compose`, `song`, `convert`, `analyze`, `list`, `game`. Utdata hamnar i `out/`. `--format wav|aiff|flac|mp3|ogg` (eller ett `--out`-namn med den filändelsen) väljer filformat; `--bits`, `--quality`, `--bitrate` och `--mono` justerar det, och `convert boom.wav boom.ogg` kodar om en WAV.
 
 ## MCP-server
 
@@ -50,7 +51,7 @@ Med Claude Code: `claude mcp add synthforge --scope user --env SYNTHFORGE_OUT=/p
 På Windows används `cmd /c npx tsx C:/sökväg/till/synthforge/src/mcp/server.ts` som kommando (Git Bash skriver om ett fristående `/c`; sätt `MSYS_NO_PATHCONV=1` där).
 
 Verktyg: `describe_format`, `list_patches`, `get_patch`, `render_note`, `make_sfx`, `make_tone`, `render_sfx`, `compose_song`,
-`render_song`, `mix_report`, `analyze_audio`, `render_nexus_pack`.
+`render_song`, `mix_report`, `analyze_audio`, `convert_audio`, `render_nexus_pack`.
 
 Filer skrivs till `out/` (ändras med `SYNTHFORGE_OUT`); sökvägar utanför nekas om inte `SYNTHFORGE_ALLOW_ABS=1` är satt. En assistent kan inte lyssna, så varje rendering returnerar mätvärden: topp, RMS, uppmätt tonhöjd, spektral tyngdpunkt, bandenergi och, i `mix_report`, ljudstyrka per spår.
 
@@ -61,6 +62,11 @@ Filer skrivs till `out/` (ändras med `SYNTHFORGE_OUT`); sökvägar utanför nek
 ## Format
 
 Patchar, effekter, ljudeffekter och låtar är vanlig JSON: se [docs/FORMAT.md](docs/FORMAT.md) (på engelska).
+
+Ljud exporteras som WAV (8/16/24 bitars PCM eller 32 bitars flyttal), AIFF, FLAC (förlustfritt, ungefär hälften så stort som
+en WAV för syntetiskt ljud), OGG Vorbis eller MP3. OGG är glappfritt och laddas i Godot, Unity och webbläsaren, så det är
+det vanliga valet för loopar i spel. MP3 lägger till några millisekunders utfyllnad från kodaren, så loopar exporterade som
+MP3 går inte runt sömlöst. Alla format är deterministiska: samma indata ger samma byte.
 
 ```text
 src/core      DSP: vågtabeller, röster, effekter, sfx, bank, sekvenserare, kompositör, analys
@@ -78,4 +84,4 @@ electron/     skrivbordsskal (serverar dist/ via ett privat app://-schema)
 
 ## Bidra, licens, stöd
 
-Ärenden (issues) och pull requests är välkomna, se [CONTRIBUTING.md](CONTRIBUTING.md) och [SECURITY.md](SECURITY.md). SynthForge släpps under [MIT-licensen](LICENSE). Allt det renderar får du använda fritt, även kommersiellt; det innehåller inga samplingar eller tredjepartsljud. Om det sparar tid åt dig går det att sponsra via Sponsor-knappen i repot så snart underhållaren aktiverat den. Namnet ”SynthForge” används också av en orelaterad, inaktiv Linux-synt från 2009 på SourceForge; de delar ingen kod.
+Ärenden (issues) och pull requests är välkomna, se [CONTRIBUTING.md](CONTRIBUTING.md) och [SECURITY.md](SECURITY.md). SynthForge släpps under [MIT-licensen](LICENSE). Allt det renderar får du använda fritt, även kommersiellt; det innehåller inga samplingar eller tredjepartsljud. Om det sparar tid åt dig går det att sponsra via Sponsor-knappen i repot så snart underhållaren aktiverat den. Namnet ”SynthForge” används också av en orelaterad, inaktiv Linux-synt från 2009 på SourceForge; de delar ingen kod. MP3- och OGG-kodarna är LAME (LGPL) och libvorbis (BSD), kompilerade till WebAssembly av det MIT-licensierade paketet [wasm-media-encoders](https://github.com/arseneyr/wasm-media-encoders); skrivbordsappen levererar dem som separata `.wasm`-filer.

@@ -7,8 +7,9 @@ const { pathToFileURL } = require('node:url');
 
 const DIST = path.join(__dirname, '..', 'dist');
 const SMOKE = process.env.SYNTHFORGE_SMOKE === '1';
-// Content-Security-Policy for the packaged app (sent as a header, so the web build and the Vite dev server are unaffected)
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
+// Content-Security-Policy for the packaged app (sent as a header, so the web build and the Vite dev server are unaffected).
+// 'wasm-unsafe-eval' lets the MP3/OGG encoders (WebAssembly, shipped in dist/) compile; it does not allow eval().
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -37,9 +38,23 @@ function createWindow() {
   return win;
 }
 
-// `SYNTHFORGE_SMOKE=1 electron .` loads the UI headless, renders a note through the worker and exits 0/1.
+// `SYNTHFORGE_SMOKE=1 electron .` loads the UI headless, renders a sound effect through the worker,
+// exports it as OGG Vorbis (WebAssembly encoder under the app's CSP) and exits 0/1.
 function smokeTest(win) {
   const errors = [];
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const exported = new Promise((resolve) => {
+    win.webContents.session.on('will-download', (_e, item) => {
+      const file = path.join(os.tmpdir(), `synthforge-smoke-${process.pid}-${item.getFilename()}`);
+      item.setSavePath(file);
+      item.once('done', (_e2, state) => {
+        let magic = '';
+        try { magic = fs.readFileSync(file).subarray(0, 4).toString('latin1'); fs.rmSync(file); } catch { /* reported below */ }
+        resolve({ name: item.getFilename(), state, magic });
+      });
+    });
+  });
   win.webContents.on('console-message', (event) => { const e = event.level !== undefined ? event : { level: 0 }; if (e.level === 'error' || e.level === 3) errors.push(event.message); });
   win.webContents.on('did-fail-load', (_e, code, desc) => errors.push(`load failed ${code} ${desc}`));
   win.webContents.on('did-finish-load', async () => {
@@ -54,9 +69,15 @@ function smokeTest(win) {
           patches: Number(document.getElementById('bankCount').textContent), sfx: document.getElementById('sfxInfo').textContent,
         };
       })()`);
-      console.log('smoke', JSON.stringify(info), 'errors', errors.length);
+      await win.webContents.executeJavaScript(`(() => {
+        const s = document.getElementById('expFormat'); s.value = 'ogg'; s.dispatchEvent(new Event('change'));
+        document.getElementById('sfxWav').click();
+      })()`);
+      const ogg = await Promise.race([exported, new Promise((r) => setTimeout(() => r({ state: 'timeout' }), 10000))]);
+      console.log('smoke', JSON.stringify(info), 'export', JSON.stringify(ogg), 'errors', errors.length);
       for (const e of errors) console.log('console error:', e);
-      app.exit(errors.length === 0 && info.nav >= 3 && info.patches >= 1024 && /Hz/.test(info.sfx) ? 0 : 1);
+      const exportOk = ogg.state === 'completed' && ogg.magic === 'OggS' && /\.ogg$/.test(ogg.name);
+      app.exit(errors.length === 0 && info.nav >= 3 && info.patches >= 1024 && /Hz/.test(info.sfx) && exportOk ? 0 : 1);
     } catch (err) {
       console.log('smoke failed', err);
       app.exit(1);
@@ -77,9 +98,10 @@ app.whenReady().then(() => {
       return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
     });
   });
-  // nothing in the UI needs camera, microphone, notifications ...: say no to every permission request
-  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  // only the "copy JSON" buttons need a permission (clipboard write); everything else is refused
+  const allowed = (perm) => perm === 'clipboard-sanitized-write';
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(allowed(perm)));
+  session.defaultSession.setPermissionCheckHandler((_wc, perm) => allowed(perm));
   if (process.platform === 'darwin') {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },

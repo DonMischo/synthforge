@@ -107,3 +107,20 @@ Alternatively give `notes: [{ "t": 0, "d": 1, "n": "C4", "v": 0.8 }]` with times
 Track options: `gain`, `pan` (-1..1), `fx`, `sends {reverb, delay}`, `duck {by, amount, release}` (sidechain pumping),
 `transpose`, `gate`, `mute`, `solo`. `compose_song` writes this format for you; edit the JSON, render again.
 `mix_report` measures every track's loudness and tone so you can judge a mix without listening.
+
+## Audio files
+
+Every render can be written as `wav` (default), `aiff`, `flac`, `mp3` or `ogg`: the `format` option of the MCP tools,
+`--format` in the CLI, or the extension of the output name.
+
+| format | options | notes |
+|---|---|---|
+| `wav` | `bits` 8, 16 (default), 24, 32 (32 = IEEE float) | uncompressed |
+| `aiff` | `bits` 8, 16, 24 | uncompressed, big-endian |
+| `flac` | `bits` 16, 24 | lossless; synthesized sound typically shrinks to 30-60 % of the WAV |
+| `ogg` | `quality` 0..10 (default 6, about 192 kbps) | Vorbis; gapless, so loops stay seamless; loads in Godot, Unity and browsers |
+| `mp3` | `quality` 0..10 (default 6, about 165 kbps VBR) or `bitrate` in kbps (CBR) | adds encoder padding of a few ms, so do not use it for seamless loops |
+
+`mono` downmixes to one channel. The same input always gives the same bytes, in every format.
+`convert_audio` (MCP) and `convert` (CLI) re-encode an existing WAV.
+

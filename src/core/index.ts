@@ -9,4 +9,5 @@ export * from './bank';
 export * from './song';
 export * from './compose';
 export * from './wav';
+export * from './encode';
 export * from './analyze';

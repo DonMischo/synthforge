@@ -28,12 +28,12 @@ Todo es determinista: el mismo JSON produce las mismas muestras en la CLI, el se
 npm install
 npm run dev          # interfaz web en http://127.0.0.1:5273
 npm run electron     # compila la interfaz y la abre en el contenedor de escritorio
-npm test             # 25 pruebas, incluido un intercambio MCP real
+npm test             # 29 pruebas, incluido un intercambio MCP real
 npx tsx src/cli.ts compose synthwave --bars 16 --seed 7 --json synth.json
 npm run dist         # instaladores para tu sistema en release/
 ```
 
-CLI (`npm run cli -- <comando>`): `note`, `sfx`, `tone`, `compose`, `song`, `analyze`, `list`, `game`. La salida va a `out/`.
+CLI (`npm run cli -- <comando>`): `note`, `sfx`, `tone`, `compose`, `song`, `convert`, `analyze`, `list`, `game`. La salida va a `out/`. `--format wav|aiff|flac|mp3|ogg` (o un nombre `--out` con esa extensión) elige el formato del archivo; `--bits`, `--quality`, `--bitrate` y `--mono` lo ajustan, y `convert boom.wav boom.ogg` recodifica un WAV.
 
 ## Servidor MCP
 
@@ -49,7 +49,7 @@ Con Claude Code: `claude mcp add synthforge --scope user --env SYNTHFORGE_OUT=/p
 En Windows usa `cmd /c npx tsx C:/ruta/a/synthforge/src/mcp/server.ts` como comando (Git Bash reescribe un `/c` suelto; allí define `MSYS_NO_PATHCONV=1`).
 
 Herramientas: `describe_format`, `list_patches`, `get_patch`, `render_note`, `make_sfx`, `make_tone`, `render_sfx`, `compose_song`,
-`render_song`, `mix_report`, `analyze_audio`, `render_nexus_pack`.
+`render_song`, `mix_report`, `analyze_audio`, `convert_audio`, `render_nexus_pack`.
 
 Los archivos se escriben en `out/` (se cambia con `SYNTHFORGE_OUT`); las rutas fuera de esa carpeta se rechazan salvo con `SYNTHFORGE_ALLOW_ABS=1`. Un asistente no puede escuchar, por eso cada renderizado devuelve mediciones: pico, RMS, tono detectado, centroide espectral, energía por banda y, en `mix_report`, el volumen por pista.
 
@@ -60,6 +60,11 @@ Los archivos se escriben en `out/` (se cambia con `SYNTHFORGE_OUT`); las rutas f
 ## Formatos
 
 Los patches, efectos, efectos de sonido y temas son JSON simple: consulta [docs/FORMAT.md](docs/FORMAT.md) (en inglés).
+
+El audio se exporta como WAV (PCM de 8/16/24 bits o coma flotante de 32 bits), AIFF, FLAC (sin pérdida, aproximadamente la
+mitad de un WAV con sonido sintetizado), OGG Vorbis o MP3. OGG no deja huecos y se carga en Godot, Unity y el navegador, así
+que es la opción habitual para bucles de juego. MP3 añade unos milisegundos de relleno del codificador, por lo que un bucle
+exportado como MP3 no enlaza sin cortes. Todos los formatos son deterministas: la misma entrada da los mismos bytes.
 
 ```text
 src/core      DSP: tablas de ondas, voces, efectos, sfx, banco, secuenciador, compositor, análisis
@@ -79,3 +84,4 @@ electron/     contenedor de escritorio (sirve dist/ con un esquema privado app:/
 
 Las issues y los pull requests son bienvenidos, consulta [CONTRIBUTING.md](CONTRIBUTING.md) y [SECURITY.md](SECURITY.md). SynthForge se publica bajo la [licencia MIT](LICENSE). Todo lo que genera es tuyo, también para uso comercial; no contiene muestras ni audio de terceros. Si te ahorra tiempo, puedes patrocinarlo con el botón Sponsor del repositorio en cuanto el mantenedor lo active. El nombre «SynthForge» también lo usa un sintetizador de Linux inactivo de 2009 en SourceForge, sin relación con este; no comparten código.
 | **Generador de tonos** | frecuencias exactas: `tone 40`, acordes, glissandos, pulsaciones, saturación para oír un sub de 40 Hz en altavoces pequeños, bucles continuos |
+| **Exportación** | WAV (8/16/24 bits, 32 bits en coma flotante), AIFF y FLAC escritos por el propio núcleo; MP3 y OGG Vorbis mediante los codificadores de referencia LAME y libvorbis compilados a WebAssembly. En la CLI (`--format ogg`), el servidor MCP y la interfaz (formato de exportación en la barra izquierda) | Los codificadores MP3 y OGG son LAME (LGPL) y libvorbis (BSD), compilados a WebAssembly por el paquete [wasm-media-encoders](https://github.com/arseneyr/wasm-media-encoders) con licencia MIT; la aplicación de escritorio los incluye como archivos `.wasm` separados.

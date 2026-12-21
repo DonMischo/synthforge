@@ -28,12 +28,12 @@ Tutto è deterministico: lo stesso JSON produce gli stessi campioni nella CLI, n
 npm install
 npm run dev          # interfaccia web su http://127.0.0.1:5273
 npm run electron     # compila l’interfaccia e la apre nel guscio desktop
-npm test             # 25 test, compreso un vero scambio MCP
+npm test             # 29 test, compreso un vero scambio MCP
 npx tsx src/cli.ts compose synthwave --bars 16 --seed 7 --json synth.json
 npm run dist         # installer per il tuo sistema in release/
 ```
 
-CLI (`npm run cli -- <comando>`): `note`, `sfx`, `tone`, `compose`, `song`, `analyze`, `list`, `game`. L’output va in `out/`.
+CLI (`npm run cli -- <comando>`): `note`, `sfx`, `tone`, `compose`, `song`, `convert`, `analyze`, `list`, `game`. L’output va in `out/`. `--format wav|aiff|flac|mp3|ogg` (o un nome `--out` con quell’estensione) sceglie il formato del file; `--bits`, `--quality`, `--bitrate` e `--mono` lo regolano, e `convert boom.wav boom.ogg` ricodifica un WAV.
 
 ## Server MCP
 
@@ -49,7 +49,7 @@ Con Claude Code: `claude mcp add synthforge --scope user --env SYNTHFORGE_OUT=/p
 Su Windows usa `cmd /c npx tsx C:/percorso/di/synthforge/src/mcp/server.ts` come comando (Git Bash riscrive un `/c` isolato; lì imposta `MSYS_NO_PATHCONV=1`).
 
 Strumenti: `describe_format`, `list_patches`, `get_patch`, `render_note`, `make_sfx`, `make_tone`, `render_sfx`, `compose_song`,
-`render_song`, `mix_report`, `analyze_audio`, `render_nexus_pack`.
+`render_song`, `mix_report`, `analyze_audio`, `convert_audio`, `render_nexus_pack`.
 
 I file vengono scritti in `out/` (modificabile con `SYNTHFORGE_OUT`); i percorsi esterni vengono rifiutati a meno che non sia impostato `SYNTHFORGE_ALLOW_ABS=1`. Un assistente non può ascoltare, perciò ogni rendering restituisce misure: picco, RMS, altezza rilevata, centroide spettrale, energia per banda e, in `mix_report`, il volume per traccia.
 
@@ -60,6 +60,11 @@ I file vengono scritti in `out/` (modificabile con `SYNTHFORGE_OUT`); i percorsi
 ## Formati
 
 Patch, effetti, effetti sonori e brani sono semplice JSON: vedi [docs/FORMAT.md](docs/FORMAT.md) (in inglese).
+
+L’audio si esporta come WAV (PCM a 8/16/24 bit o virgola mobile a 32 bit), AIFF, FLAC (senza perdita, circa metà di un WAV
+per un suono sintetizzato), OGG Vorbis o MP3. OGG non lascia vuoti e si carica in Godot, Unity e nel browser, quindi è la
+scelta abituale per i loop dei giochi. MP3 aggiunge qualche millisecondo di riempimento dell’encoder, perciò un loop esportato
+in MP3 non si ripete senza stacchi. Tutti i formati sono deterministici: stesso ingresso, stessi byte.
 
 ```text
 src/core      DSP: wavetable, voci, effetti, sfx, banca, sequencer, compositore, analisi
@@ -79,3 +84,4 @@ electron/     guscio desktop (serve dist/ tramite uno schema privato app://)
 
 Issue e pull request sono benvenute, vedi [CONTRIBUTING.md](CONTRIBUTING.md) e [SECURITY.md](SECURITY.md). SynthForge è rilasciato con [licenza MIT](LICENSE). Tutto ciò che genera è tuo, anche per uso commerciale; non contiene campioni né audio di terze parti. Se ti fa risparmiare tempo, è possibile sostenerlo con il pulsante Sponsor del repository, non appena il maintainer lo attiverà. Il nome «SynthForge» è usato anche da un sintetizzatore Linux inattivo del 2009 su SourceForge, estraneo a questo progetto; i due non condividono codice.
 | **Generatore di toni** | frequenze esatte: `tone 40`, accordi, glissando, battimenti, saturazione per sentire un sub a 40 Hz su altoparlanti piccoli, loop senza interruzioni |
+| **Esportazione** | WAV (8/16/24 bit, 32 bit in virgola mobile), AIFF e FLAC scritti dal nucleo stesso; MP3 e OGG Vorbis tramite gli encoder di riferimento LAME e libvorbis compilati in WebAssembly. Nella CLI (`--format ogg`), nel server MCP e nell’interfaccia (formato di esportazione nella barra a sinistra) | Gli encoder MP3 e OGG sono LAME (LGPL) e libvorbis (BSD), compilati in WebAssembly dal pacchetto [wasm-media-encoders](https://github.com/arseneyr/wasm-media-encoders) con licenza MIT; l’app desktop li distribuisce come file `.wasm` separati.

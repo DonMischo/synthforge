@@ -22,7 +22,7 @@ test('MCP server speaks the protocol and renders audio', async () => {
   await client.connect(transport);
   try {
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    for (const t of ['describe_format', 'list_patches', 'get_patch', 'render_note', 'make_sfx', 'make_tone', 'render_sfx', 'compose_song', 'render_song', 'mix_report', 'analyze_audio', 'render_nexus_pack']) {
+    for (const t of ['describe_format', 'list_patches', 'get_patch', 'render_note', 'make_sfx', 'make_tone', 'render_sfx', 'compose_song', 'render_song', 'mix_report', 'analyze_audio', 'convert_audio', 'render_nexus_pack']) {
       assert.ok(tools.includes(t), `tool ${t}`);
     }
 
@@ -35,6 +35,14 @@ test('MCP server speaks the protocol and renders audio', async () => {
 
     const sfx = JSON.parse(asText(await client.callTool({ name: 'make_sfx', arguments: { kind: 'laser', seed: 2, mono: true } })));
     assert.ok(existsSync(sfx.file) && sfx.definition.layers.length >= 2);
+
+    const ogg = JSON.parse(asText(await client.callTool({ name: 'make_sfx', arguments: { kind: 'laser', seed: 2, mono: true, format: 'ogg' } })));
+    assert.ok(ogg.file.endsWith('.ogg') && existsSync(ogg.file) && ogg.format === 'ogg' && ogg.bytes < sfx.bytes / 3, `${ogg.file} ${ogg.bytes}`);
+    const byName = JSON.parse(asText(await client.callTool({ name: 'render_note', arguments: { patch: 'kick', out: 'drums/kick.flac', bits: 24 } })));
+    assert.ok(byName.file.endsWith('kick.flac') && byName.format === 'flac' && existsSync(byName.file));
+    const conv = JSON.parse(asText(await client.callTool({ name: 'convert_audio', arguments: { file: sfx.file, format: 'mp3', bitrate: 96 } })));
+    assert.ok(conv.file.endsWith('.mp3') && existsSync(conv.file) && conv.from.channels === 1, JSON.stringify(conv));
+    assert.equal((await client.callTool({ name: 'convert_audio', arguments: { file: ogg.file, format: 'wav' } })).isError, true, 'only WAV input');
 
     const tone = JSON.parse(asText(await client.callTool({ name: 'make_tone', arguments: { tones: [{ hz: 40 }], duration: 2, out: 'sub40.wav' } })));
     assert.ok(existsSync(tone.file) && Math.abs(Number(/\(([\d.]+) Hz\)/.exec(tone.pitch)![1]) - 40) < 0.8, tone.pitch);

@@ -32,7 +32,7 @@ test('translations keep placeholders and markup of the English text and are not 
 
 test('every key the page and the code ask for exists', () => {
   const html = readFileSync('web/index.html', 'utf8');
-  const code = readFileSync('web/main.ts', 'utf8') + readFileSync('web/i18n.ts', 'utf8');
+  const code = readFileSync('web/main.ts', 'utf8') + readFileSync('web/i18n.ts', 'utf8') + readFileSync('web/theme.ts', 'utf8');
   const used = new Set<string>();
   for (const m of html.matchAll(/data-i18n(?:-[a-z]+)?="([\w.]+)"/g)) used.add(m[1]);
   for (const m of code.matchAll(/\bt\('([\w.]+)'/g)) used.add(m[1]);

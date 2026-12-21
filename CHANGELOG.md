@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* Export to more formats: WAV 8/16/24-bit and 32-bit float, AIFF, FLAC (lossless, written by the core in pure TypeScript), MP3 and OGG Vorbis (LAME and libvorbis compiled to WebAssembly, package `wasm-media-encoders`). All output is deterministic.
+* CLI: `--format`, `--bits`, `--quality`, `--bitrate` and `--mono` on every command that writes audio (the `--out` extension also picks the format), and a new `convert` command that re-encodes a WAV. `game --format ogg` renders the example pack as OGG.
+* MCP: the same export options on every render tool, the result reports `format` and `bytes`, and a new tool `convert_audio`.
+* UI: an export format picker (with a mono switch) in the left rail; the export buttons use it. Encoding runs in the worker.
+* Desktop app: the Content-Security-Policy allows WebAssembly (`'wasm-unsafe-eval'`), and the smoke test now also exports an OGG.
+
 ## 0.2.0
 
 * Tone generator for exact frequencies (CLI `tone`, MCP `make_tone`, a card in the UI): chords, glides, beating pairs, saturation and seamless loops. The pitch detector now finds tones down to 20 Hz.

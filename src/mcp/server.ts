@@ -3,7 +3,7 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { analyze } from '../core/analyze';
@@ -13,8 +13,9 @@ import { SFX_KINDS, makeSfx, renderSfx } from '../core/sfx';
 import { TONE_WAVES, renderTone } from '../core/tone';
 import { autoBalance, mixReport, renderPatch, renderSong, songSeconds } from '../core/song';
 import type { Patch, SfxDef, Song, Stereo } from '../core/types';
+import { AUDIO_FORMATS, FORMAT_INFO, formatFromName, withExt, type AudioFormat, type EncodeOpts } from '../core/encode';
 import { NEXUS_MUSIC, NEXUS_SFX, nexusSfxDef, nexusSong } from '../game/nexus';
-import { OUT_DIR, ROOT, readJsonFile, readWavFile, resolveOut, writeJsonFile, writeWavFile } from '../node/io';
+import { OUT_DIR, ROOT, readJsonFile, readWavFile, resolveOut, writeAudioFile, writeJsonFile } from '../node/io';
 
 const server = new McpServer({ name: 'synthforge', version: '0.2.0' });
 
@@ -32,13 +33,25 @@ const guard =
 
 const slug = (s: string) => s.replace(/[^\w.-]+/g, '_').slice(0, 60);
 const sr = z.number().int().min(8000).max(96000).optional().describe('sample rate, default 44100');
-const outName = z.string().optional().describe('output file, relative to out/ (default: generated name)');
+const outName = z.string().optional().describe('output file, relative to out/ (default: generated name; its extension picks the format when `format` is not given)');
+/** export options shared by every tool that writes audio */
+const exportSchema = {
+  format: z.enum(AUDIO_FORMATS).optional().describe('file format: wav (default), aiff, flac (lossless, smaller), mp3, ogg (Vorbis; gapless, best for game loops)'),
+  bits: z.union([z.literal(8), z.literal(16), z.literal(24), z.literal(32)]).optional().describe('wav/aiff/flac sample size, default 16; wav 32 = float'),
+  quality: z.number().min(0).max(10).optional().describe('mp3/ogg VBR quality 0..10, default 6 (mp3 ~165 kbps, ogg ~192 kbps)'),
+  bitrate: z.number().int().min(8).max(320).optional().describe('mp3 constant bitrate in kbps instead of VBR'),
+};
+type ExportArgs = { format?: AudioFormat; bits?: number; quality?: number; bitrate?: number; out?: string };
 
-function save(st: Stereo, out: string | undefined, fallback: string, mono = false) {
-  const path = writeWavFile(resolveOut(out, fallback), st, { mono });
+async function save(st: Stereo, a: ExportArgs, fallback: string, mono = false) {
+  const format = a.format ?? (a.out ? formatFromName(a.out) : null) ?? 'wav';
+  const opts: EncodeOpts = { format, bits: a.bits, quality: a.quality, bitrate: a.bitrate, mono };
+  const path = await writeAudioFile(resolveOut(a.out ? withExt(a.out, format) : undefined, withExt(fallback, format)), st, opts);
   const s = analyze(st.l, st.r, st.sr);
   return {
     file: path,
+    format,
+    bytes: statSync(path).size,
     seconds: s.durationSec,
     peakDb: s.peakDb,
     rmsDb: s.rmsDb,
@@ -87,7 +100,7 @@ server.registerTool(
   'render_note',
   {
     title: 'Render one note of an instrument',
-    description: 'Synthesizes a single note from a bank patch id or an inline patch object and writes a WAV file. Returns measurements (peak, rms, detected pitch, spectral centroid, band energies) because the audio cannot be listened to here.',
+    description: 'Synthesizes a single note from a bank patch id or an inline patch object and writes an audio file (WAV unless format says otherwise). Returns measurements (peak, rms, detected pitch, spectral centroid, band energies) because the audio cannot be listened to here.',
     inputSchema: {
       patch: z.union([z.string(), patchSchema]).describe('bank id / alias, or an inline patch object'),
       note: z.string().optional().describe('e.g. A4, C#3 (default A4)'),
@@ -96,12 +109,13 @@ server.registerTool(
       seed: z.number().int().optional(),
       sample_rate: sr,
       out: outName,
+      ...exportSchema,
     },
   },
-  guard((a: { patch: string | Record<string, unknown>; note?: string; duration?: number; velocity?: number; seed?: number; sample_rate?: number; out?: string }) => {
+  guard((a: ExportArgs & { patch: string | Record<string, unknown>; note?: string; duration?: number; velocity?: number; seed?: number; sample_rate?: number; out?: string }) => {
     const p = typeof a.patch === 'string' ? getPatch(a.patch) : (a.patch as unknown as Patch);
     const st = renderPatch(p, { note: a.note ?? 'A4', dur: a.duration ?? 1, vel: a.velocity ?? 0.8, sr: a.sample_rate, seed: a.seed });
-    return save(st, a.out, `note_${slug(typeof a.patch === 'string' ? a.patch : 'custom')}_${a.note ?? 'A4'}.wav`);
+    return save(st, a, `note_${slug(typeof a.patch === 'string' ? a.patch : 'custom')}_${a.note ?? 'A4'}.wav`);
   }),
 );
 
@@ -109,7 +123,7 @@ server.registerTool(
   'make_sfx',
   {
     title: 'Generate a game sound effect',
-    description: `Invents a sound effect from a kind and a seed (different seed = different variation), renders it to WAV and returns its JSON definition for tweaking. Kinds: ${SFX_KINDS.join(', ')}.`,
+    description: `Invents a sound effect from a kind and a seed (different seed = different variation), renders it (WAV by default, see format) and returns its JSON definition for tweaking. Kinds: ${SFX_KINDS.join(', ')}.`,
     inputSchema: {
       kind: z.enum(SFX_KINDS),
       seed: z.number().int().optional(),
@@ -118,12 +132,13 @@ server.registerTool(
       mono: z.boolean().optional().describe('write a mono file (typical for game sfx)'),
       sample_rate: sr,
       out: outName,
+      ...exportSchema,
     },
   },
-  guard((a: { kind: (typeof SFX_KINDS)[number]; seed?: number; pitch?: number; length?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
+  guard(async (a: ExportArgs & { kind: (typeof SFX_KINDS)[number]; seed?: number; pitch?: number; length?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
     const def = makeSfx(a.kind, a.seed ?? 1, { pitch: a.pitch, length: a.length });
     const st = renderSfx(def, { sr: a.sample_rate, seed: a.seed });
-    const info = save(st, a.out, `sfx_${a.kind}_${a.seed ?? 1}.wav`, a.mono);
+    const info = await save(st, a, `sfx_${a.kind}_${a.seed ?? 1}.wav`, a.mono);
     return { ...info, definition: def };
   }),
 );
@@ -149,11 +164,12 @@ server.registerTool(
       mono: z.boolean().optional(),
       sample_rate: sr,
       out: outName,
+      ...exportSchema,
     },
   },
-  guard((a: { tones: { hz: number; wave?: string; level?: number; hz2?: number; beat?: number }[]; duration?: number; saturation?: number; loop?: boolean; am_rate?: number; am_depth?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
+  guard((a: ExportArgs & { tones: { hz: number; wave?: string; level?: number; hz2?: number; beat?: number }[]; duration?: number; saturation?: number; loop?: boolean; am_rate?: number; am_depth?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
     const st = renderTone({ tones: a.tones, dur: a.duration, sat: a.saturation, loop: a.loop, am: a.am_rate ? { rate: a.am_rate, depth: a.am_depth ?? 0.5 } : undefined }, { sr: a.sample_rate });
-    return save(st, a.out, `tone_${a.tones.map((t) => t.hz).join('_')}hz.wav`, a.mono);
+    return save(st, a, `tone_${a.tones.map((t) => t.hz).join('_')}hz.wav`, a.mono);
   }),
 );
 
@@ -161,12 +177,12 @@ server.registerTool(
   'render_sfx',
   {
     title: 'Render a custom sound effect definition',
-    description: 'Renders an SfxDef (layers of oscillators, FM, noise and metal with pitch sweeps, filters and effects) to WAV. See describe_format.',
-    inputSchema: { definition: z.object({ layers: z.array(z.object({ type: z.string(), dur: z.number() }).passthrough()) }).passthrough(), seed: z.number().int().optional(), mono: z.boolean().optional(), sample_rate: sr, out: outName },
+    description: 'Renders an SfxDef (layers of oscillators, FM, noise and metal with pitch sweeps, filters and effects) to an audio file (WAV by default). See describe_format.',
+    inputSchema: { definition: z.object({ layers: z.array(z.object({ type: z.string(), dur: z.number() }).passthrough()) }).passthrough(), seed: z.number().int().optional(), mono: z.boolean().optional(), sample_rate: sr, out: outName, ...exportSchema },
   },
-  guard((a: { definition: Record<string, unknown>; seed?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
+  guard((a: ExportArgs & { definition: Record<string, unknown>; seed?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
     const st = renderSfx(a.definition as unknown as SfxDef, { sr: a.sample_rate, seed: a.seed });
-    return save(st, a.out, 'sfx_custom.wav', a.mono);
+    return save(st, a, 'sfx_custom.wav', a.mono);
   }),
 );
 
@@ -174,7 +190,7 @@ server.registerTool(
   'compose_song',
   {
     title: 'Compose a track',
-    description: `Procedurally composes a complete multi-track song (chords, bass, drums, arpeggios, melody; auto-balanced mix) from a style, key, scale and seed, writes the song JSON and renders a WAV. Styles: ${STYLES.join(', ')}. Scales: ${Object.keys(SCALES).join(', ')}. The JSON can be edited and re-rendered with render_song.`,
+    description: `Procedurally composes a complete multi-track song (chords, bass, drums, arpeggios, melody; auto-balanced mix) from a style, key, scale and seed, writes the song JSON and renders audio (WAV by default; ogg/mp3/flac via format). Styles: ${STYLES.join(', ')}. Scales: ${Object.keys(SCALES).join(', ')}. The JSON can be edited and re-rendered with render_song.`,
     inputSchema: {
       style: z.enum(STYLES),
       key: z.string().optional().describe('C, C#, Db, D ... B'),
@@ -187,10 +203,11 @@ server.registerTool(
       render: z.boolean().optional().describe('also render the WAV (default true)'),
       sample_rate: sr,
       out: outName,
+      ...exportSchema,
       out_json: z.string().optional().describe('song json path relative to out/'),
     },
   },
-  guard((a: { style: (typeof STYLES)[number]; key?: string; scale?: string; bpm?: number; bars?: number; seed?: number; intro?: boolean; loop?: boolean; render?: boolean; sample_rate?: number; out?: string; out_json?: string }) => {
+  guard(async (a: ExportArgs & { style: (typeof STYLES)[number]; key?: string; scale?: string; bpm?: number; bars?: number; seed?: number; intro?: boolean; loop?: boolean; render?: boolean; sample_rate?: number; out?: string; out_json?: string }) => {
     const song = composeSong({ style: a.style, key: a.key, scale: a.scale, bpm: a.bpm, bars: a.bars, seed: a.seed, intro: a.intro, loop: a.loop });
     const base = `${a.style}_${song.meta?.key}_${song.bpm}bpm_s${song.seed}`;
     const jsonPath = writeJsonFile(resolveOut(a.out_json, `${base}.json`), song);
@@ -205,7 +222,7 @@ server.registerTool(
     };
     if (a.render === false) return summary;
     const st = renderSong(song, { sr: a.sample_rate });
-    return { ...summary, audio: save(st, a.out, `${base}.wav`) };
+    return { ...summary, audio: await save(st, a, `${base}.wav`) };
   }),
 );
 
@@ -213,13 +230,13 @@ server.registerTool(
   'render_song',
   {
     title: 'Render a song JSON',
-    description: 'Renders a song (object, or a .json file under out/) to WAV. Use this after editing a composed song or writing one by hand.',
-    inputSchema: { song: z.object({ bpm: z.number(), bars: z.number(), tracks: z.array(z.object({ name: z.string() }).passthrough()) }).passthrough().optional(), file: z.string().optional(), sample_rate: sr, out: outName },
+    description: 'Renders a song (object, or a .json file under out/) to audio (WAV by default). Use this after editing a composed song or writing one by hand.',
+    inputSchema: { song: z.object({ bpm: z.number(), bars: z.number(), tracks: z.array(z.object({ name: z.string() }).passthrough()) }).passthrough().optional(), file: z.string().optional(), sample_rate: sr, out: outName, ...exportSchema },
   },
-  guard((a: { song?: Record<string, unknown>; file?: string; sample_rate?: number; out?: string }) => {
+  guard((a: ExportArgs & { song?: Record<string, unknown>; file?: string; sample_rate?: number; out?: string }) => {
     const song = loadSong(a.song, a.file);
     const st = renderSong(song, { sr: a.sample_rate });
-    return save(st, a.out, `${slug(song.title ?? 'song')}.wav`);
+    return save(st, a, `${slug(song.title ?? 'song')}.wav`);
   }),
 );
 
@@ -250,17 +267,42 @@ server.registerTool(
 );
 
 server.registerTool(
+  'convert_audio',
+  {
+    title: 'Convert a WAV file to another format',
+    description: `Re-encodes a WAV under out/ (8/16/24/32-bit PCM or float) as ${AUDIO_FORMATS.join(', ')}. FLAC is lossless and about half the size; OGG Vorbis is gapless and the usual choice for game engines; MP3 adds a few ms of encoder padding, so do not use it for seamless loops.`,
+    inputSchema: {
+      file: z.string().describe('WAV path relative to out/'),
+      format: z.enum(AUDIO_FORMATS).describe('target format'),
+      bits: exportSchema.bits,
+      quality: exportSchema.quality,
+      bitrate: exportSchema.bitrate,
+      mono: z.boolean().optional().describe('downmix to one channel'),
+      out: z.string().optional().describe('output file relative to out/ (default: the input name with the new extension)'),
+    },
+  },
+  guard(async (a: ExportArgs & { file: string; format: AudioFormat; mono?: boolean }) => {
+    const w = readWavFile(resolveOut(a.file, a.file));
+    const st: Stereo = { l: w.l, r: w.r ?? w.l, sr: w.sr };
+    const info = await save(st, a, withExt(a.file, a.format), a.mono || !w.r);
+    return { ...info, from: { file: a.file, bits: w.bits, channels: w.channels, sampleRate: w.sr } };
+  }),
+);
+
+server.registerTool(
   'render_nexus_pack',
   {
     title: 'Render the NexusCrawler sound pack',
     description: `Synthesizes every sound NexusCrawler loads from res://assets/sfx/ (${Object.keys(NEXUS_SFX).length} effects, ${Object.keys(NEXUS_MUSIC).length} music loops) into out/<dir>/. Nothing is written into the game folder; copy the files over yourself.`,
-    inputSchema: { dir: z.string().optional().describe('folder under out/, default game') },
+    inputSchema: { dir: z.string().optional().describe('folder under out/, default game'), ...exportSchema },
   },
-  guard((a: { dir?: string }) => {
+  guard(async (a: ExportArgs & { dir?: string }) => {
     const dir = a.dir ?? 'game';
+    const opts: EncodeOpts = { format: a.format ?? 'wav', bits: a.bits, quality: a.quality, bitrate: a.bitrate };
+    const ext = FORMAT_INFO[opts.format!].ext;
     const files: string[] = [];
-    for (const id of Object.keys(NEXUS_SFX)) files.push(writeWavFile(resolveOut(join(dir, `${id}.wav`), ''), renderSfx(nexusSfxDef(id), { seed: NEXUS_SFX[id].seed }), { mono: true }));
-    for (const id of Object.keys(NEXUS_MUSIC)) files.push(writeWavFile(resolveOut(join(dir, `${id}.wav`), ''), renderSong(nexusSong(id))));
+    for (const id of Object.keys(NEXUS_SFX)) files.push(await writeAudioFile(resolveOut(join(dir, `${id}.${ext}`), ''), renderSfx(nexusSfxDef(id), { seed: NEXUS_SFX[id].seed }), { ...opts, mono: true }));
+    for (const id of Object.keys(NEXUS_MUSIC)) files.push(await writeAudioFile(resolveOut(join(dir, `${id}.${ext}`), ''), renderSong(nexusSong(id)), opts));
     return { folder: join(OUT_DIR, dir), count: files.length, files: files.map((f) => f.split(/[\\/]/).pop()) };
   }),
 );
