@@ -28,7 +28,7 @@ Tout est déterministe : le même JSON produit les mêmes échantillons dans la 
 npm install
 npm run dev          # interface web sur http://127.0.0.1:5273
 npm run electron     # construit l’interface et l’ouvre dans la coque de bureau
-npm test             # 29 tests, dont un vrai échange MCP
+npm test             # 31 tests, dont un vrai échange MCP
 npx tsx src/cli.ts compose synthwave --bars 16 --seed 7 --json synth.json
 npm run dist         # installateurs pour votre système dans release/
 ```

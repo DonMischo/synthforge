@@ -72,18 +72,21 @@ const MOVEMENTS: Movement[] = [
     sections: [
       { from: 0, to: 8, layers: ['pad', 'perc', 'hat'] },
       { from: 8, to: 24, layers: ['pad', 'hat', 'kick', 'snare', 'sub'] },
-      { from: 24, to: 56, layers: all },
+      { from: 24, to: 52, layers: all },
+      // pre-drop break: the groove stops, only pad, hats and rim hold on while the riser builds
+      { from: 52, to: 56, layers: ['pad', 'hat', 'perc'] },
     ],
-    db: [[0, -6], [24, -1], [56, 1]],
+    db: [[0, -6], [24, -1], [52, 1], [56, -2]],
     braam: { note: 'A2+E3', every: 8, patch: 'braam.brass.dark.hard.long' },
   },
   {
     id: 'reactor', title: 'Reactor Heart', bars: 64, opts: { style: 'synthwave', key: 'E', scale: 'minor', seed: 55, intro: false },
     sections: [
-      { from: 0, to: 4, layers: ['pad'] },
-      { from: 4, to: 64, layers: all },
+      { from: 0, to: 60, layers: all },
+      // wind down into the dark: groove out, pad, arp and lead carry the last bars
+      { from: 60, to: 64, layers: ['pad', 'arp', 'lead'] },
     ],
-    db: [[0, -2], [8, 1], [64, 2]],
+    db: [[0, 1], [60, 2], [64, -3]],
     patches: { bass: 'reese.saw.d25.mid.slow', lead: 'lead.super.open.wide.vib' },
     braam: { note: 'E2+B2', every: 16, patch: 'braam.strings.mid.clean.long' },
   },

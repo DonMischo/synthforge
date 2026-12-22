@@ -22,7 +22,7 @@ test('MCP server speaks the protocol and renders audio', async () => {
   await client.connect(transport);
   try {
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    for (const t of ['describe_format', 'list_patches', 'get_patch', 'render_note', 'make_sfx', 'make_tone', 'render_sfx', 'compose_song', 'render_song', 'mix_report', 'analyze_audio', 'convert_audio', 'render_nexus_pack']) {
+    for (const t of ['describe_format', 'list_patches', 'get_patch', 'render_note', 'make_sfx', 'make_tone', 'view_audio', 'render_sfx', 'compose_song', 'render_song', 'mix_report', 'analyze_audio', 'convert_audio', 'render_nexus_pack']) {
       assert.ok(tools.includes(t), `tool ${t}`);
     }
 
@@ -46,6 +46,17 @@ test('MCP server speaks the protocol and renders audio', async () => {
 
     const tone = JSON.parse(asText(await client.callTool({ name: 'make_tone', arguments: { tones: [{ hz: 40 }], duration: 2, out: 'sub40.wav' } })));
     assert.ok(existsSync(tone.file) && Math.abs(Number(/\(([\d.]+) Hz\)/.exec(tone.pitch)![1]) - 40) < 0.8, tone.pitch);
+
+    const viewed = await client.callTool({ name: 'view_audio', arguments: { file: 'sub40.wav', width: 600 } }) as { content: { type: string; data?: string; mimeType?: string; text?: string }[] };
+    const img = viewed.content.find((c) => c.type === 'image')!;
+    assert.equal(img.mimeType, 'image/png');
+    assert.equal(Buffer.from(img.data!, 'base64').subarray(1, 4).toString(), 'PNG');
+    const viewInfo = JSON.parse(viewed.content.find((c) => c.type === 'text')!.text!);
+    assert.ok(Array.isArray(viewInfo.lint) && viewInfo.guide.includes('log axis'));
+
+    const withPic = await client.callTool({ name: 'make_sfx', arguments: { kind: 'ping', seed: 1, view: true } }) as { content: { type: string }[] };
+    assert.ok(withPic.content.some((c) => c.type === 'image'), 'view: true attaches a picture');
+    assert.ok(JSON.parse(asText(await client.callTool({ name: 'make_sfx', arguments: { kind: 'ping', seed: 1 } }))).lint.length >= 1);
 
     const song = JSON.parse(asText(await client.callTool({ name: 'compose_song', arguments: { style: 'synthwave', bars: 4, seed: 1, intro: false, sample_rate: 22050 } })));
     assert.ok(existsSync(song.audio.file) && existsSync(song.songJson));

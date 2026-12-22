@@ -1,6 +1,8 @@
 // SynthForge command line. Run with `npm run cli -- <command>` or `npx tsx src/cli.ts <command>`.
 
 import { analyze } from './core/analyze';
+import { lintAudio, type LintOpts } from './core/lint';
+import { renderSpectrogram } from './core/spectrogram';
 import { BANK, FAMILIES, getPatch, listPatches } from './core/bank';
 import { STYLES, composeSong, type Style } from './core/compose';
 import { SFX_KINDS, makeSfx, renderSfx, toMono, type SfxKind } from './core/sfx';
@@ -9,7 +11,8 @@ import { TONE_WAVES, parseToneList, renderTone } from './core/tone';
 import type { Patch, SfxDef, Song, Stereo } from './core/types';
 import { AUDIO_FORMATS, FORMAT_INFO, formatFromName, parseFormat, withExt, type EncodeOpts } from './core/encode';
 import { NEXUS_MUSIC, NEXUS_SFX, nexusSfxDef, nexusSong } from './game/nexus';
-import { readJsonFile, readWavFile, resolveOut, writeAudioFile, writeJsonFile } from './node/io';
+import { encodePng, readJsonFile, readWavFile, resolveOut, writeAudioFile, writeJsonFile } from './node/io';
+import { existsSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 const HELP = `SynthForge - sounds from nothing
@@ -20,7 +23,8 @@ const HELP = `SynthForge - sounds from nothing
   compose <style> [--key A] [--scale minor] [--bpm 110] [--bars 16] [--seed 1] [--loop] [--out song.wav] [--json song.json]
   song <file.json> [--out name.wav]
   convert <file.wav> [out.ogg]   re-encode a WAV (path relative to the current folder) into another format
-  analyze <file.wav>
+  analyze <file.wav>         measurements and lint findings
+  view <file.wav> [--start 0] [--end 10] [--width 1100] [--out name.png]   waveform + spectrogram picture
   list [words...] [--family lead] [--limit 40]
   game [dir]                 render the whole NexusCrawler sound pack (default out/game)
 
@@ -50,10 +54,11 @@ function parse(argv: string[]): { pos: string[]; flags: Record<string, string> }
   return { pos, flags };
 }
 
-function report(path: string, st: Stereo): void {
+function report(path: string, st: Stereo, lint: LintOpts = {}): void {
   const s = analyze(st.l, st.r, st.sr);
   console.log(`wrote ${path}`);
   console.log(`  ${s.durationSec}s  peak ${s.peakDb} dB  rms ${s.rmsDb} dB  pitch ${s.pitchNote ?? '-'} (${s.pitchHz} Hz)  centroid ${s.centroidHz} Hz`);
+  for (const f of lintAudio(st.l, st.r, st.sr, lint)) console.log(`  ${f.level.padEnd(5)} ${f.code}: ${f.message}`);
 }
 
 /** export options from the flags; the format comes from --format, else from the --out extension */
@@ -68,10 +73,10 @@ function exportOpts(flags: Record<string, string>, mono = false): EncodeOpts {
   };
 }
 
-/** writes `st` to `out` (a name ending in .wav is given the chosen format's extension) and prints the measurements */
-async function save(out: string, st: Stereo, opts: EncodeOpts): Promise<void> {
+/** writes `st` to `out` (a name ending in .wav is given the chosen format's extension), prints the measurements and lint findings */
+async function save(out: string, st: Stereo, opts: EncodeOpts, lint: LintOpts = {}): Promise<void> {
   const path = await writeAudioFile(opts.format ? withExt(out, opts.format) : out, st, opts);
-  report(path, st);
+  report(path, st, lint);
 }
 
 async function main(): Promise<void> {
@@ -86,7 +91,7 @@ async function main(): Promise<void> {
       const patch: Patch = ref.endsWith('.json') ? readJsonFile<Patch>(ref) : getPatch(ref);
       const st = renderPatch(patch, { note: flags.note ?? 'A4', dur: num('dur', 1), vel: num('vel', 0.8) });
       const out = resolveOut(flags.out, `note_${(patch.id ?? 'patch').replace(/[^\w.-]/g, '_')}.wav`);
-      await save(out, st, ex);
+      await save(out, st, ex, { kind: 'sfx' });
       break;
     }
     case 'sfx': {
@@ -95,7 +100,7 @@ async function main(): Promise<void> {
       const def: SfxDef = ref.endsWith('.json') ? readJsonFile<SfxDef>(ref) : makeSfx(ref as SfxKind, num('seed', 1), { pitch: num('pitch', 1), length: num('length', 1) });
       const st = renderSfx(def, { seed: num('seed', 1) });
       const out = resolveOut(flags.out, `sfx_${def.id ?? 'custom'}.wav`);
-      await save(out, st, ex);
+      await save(out, st, ex, { kind: 'sfx', loop: def.loop });
       if (flags.json) writeJsonFile(resolveOut(flags.json, 'sfx.json'), def);
       break;
     }
@@ -105,7 +110,7 @@ async function main(): Promise<void> {
       const tones = parseToneList(ref).map((x) => ({ ...x, wave: x.wave === 'sine' && flags.wave ? flags.wave : x.wave, beat: flags.beat ? num('beat', 0) : undefined, hz2: flags.glide ? num('glide', x.hz) : undefined }));
       const st = renderTone({ tones, dur: num('dur', 5), sat: num('sat', 0), loop: flags.loop === 'true' });
       const out = resolveOut(flags.out, `tone_${ref.replace(/[^\w.]+/g, '_')}hz.wav`);
-      await save(out, st, ex);
+      await save(out, st, ex, { kind: 'tone', loop: flags.loop === 'true' });
       break;
     }
     case 'compose': {
@@ -119,14 +124,14 @@ async function main(): Promise<void> {
       if (flags.json) writeJsonFile(resolveOut(flags.json, `${base}.json`), song);
       const t0 = Date.now();
       const st = renderSong(song);
-      await save(resolveOut(flags.out, `${base}.wav`), st, ex);
+      await save(resolveOut(flags.out, `${base}.wav`), st, ex, { kind: 'music', loop: flags.loop === 'true' });
       console.log(`  ${song.title}  ${song.bars} bars @ ${song.bpm} bpm, ${song.tracks.length} tracks, rendered in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
       break;
     }
     case 'song': {
       const song = readJsonFile<Song>(pos[0]);
       const st = renderSong(song);
-      await save(resolveOut(flags.out, 'song.wav'), st, ex);
+      await save(resolveOut(flags.out, 'song.wav'), st, ex, { kind: 'music', loop: song.loop });
       break;
     }
     case 'convert': {
@@ -141,8 +146,17 @@ async function main(): Promise<void> {
       break;
     }
     case 'analyze': {
-      const w = readWavFile(pos[0]);
-      console.log(JSON.stringify(analyze(w.l, w.r, w.sr), null, 2));
+      const w = readWavFile(existsSync(pos[0]) ? pos[0] : resolveOut(pos[0], pos[0]));
+      console.log(JSON.stringify({ ...analyze(w.l, w.r, w.sr), lint: lintAudio(w.l, w.r, w.sr, {}) }, null, 2));
+      break;
+    }
+    case 'view': {
+      if (!pos[0]) throw new Error('view: wav file required');
+      const w = readWavFile(existsSync(pos[0]) ? pos[0] : resolveOut(pos[0], pos[0]));
+      const im = renderSpectrogram(w.l, w.r, w.sr, { start: flags.start ? num('start', 0) : undefined, end: flags.end ? num('end', 0) : undefined, width: flags.width ? num('width', 1100) : undefined });
+      const out = resolveOut(flags.out, pos[0].replace(/^.*[\\/]/, '').replace(/\.wav$/i, '') + '.png');
+      writeFileSync(out, encodePng(im.rgba, im.width, im.height));
+      console.log(`wrote ${out}  (${im.startSec}-${im.endSec} s, ${im.fminHz}-${im.fmaxHz} Hz log axis, brightest ${im.refDb} dB)`);
       break;
     }
     case 'list': {

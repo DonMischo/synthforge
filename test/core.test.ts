@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import {
   ALIASES, BANK, FAMILIES, SFX_KINDS, STYLES, TABLE_SIZE, WAVE_NAMES, analyze, applyFx, composeSong, decodeWav, detectPitch,
   encodeWav, fingerprint, getPatch, getWave, makeSfx, mixReport, mtof, parseSteps, peakOf, renderNote, renderPatch, renderSfx,
-  renderSong, renderTone, singleCycle,
+  lintAudio, renderSong, renderSpectrogram, renderTone, singleCycle,
 } from '../src/core';
 import type { Patch } from '../src/core';
 import { NEXUS_MUSIC, NEXUS_SFX, nexusSfxDef } from '../src/game/nexus';
@@ -293,4 +293,46 @@ test('dubstep is half-time with a tempo-synced wobble', () => {
   assert.ok([0.5, 1, 1.5, 2].some((x) => Math.abs(x - k) < 1e-9), `LFO rate ${lfo.rate} is not a clean multiple of the beat`);
   const snare = song.tracks.find((t) => t.name === 'snare')!;
   assert.ok(snare.clips.every((c) => /^\. \. \. \. \. \. \. \. X/.test(c.steps ?? '') || /^x \./.test(c.steps ?? '')), 'snare only on beat 3 (plus fills)');
+});
+
+test('lint finds the problems it promises to find and stays quiet on clean audio', () => {
+  const sr = 22050;
+  const codes = (l: Float32Array, o = {}) => lintAudio(l, l, sr, o).map((f) => f.code);
+  const sine = (hz: number, sec: number, amp: number) => Float32Array.from({ length: Math.round(sec * sr) }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / sr));
+
+  // clean: a fading 440 Hz tone
+  const clean = sine(440, 2, 0.5);
+  for (let i = 0; i < 2000; i++) { clean[i] *= i / 2000; clean[clean.length - 1 - i] *= i / 2000; }
+  assert.deepEqual(codes(clean), ['ok']);
+
+  const loud = sine(440, 1, 1.4).map((x) => Math.max(-1, Math.min(1, x)));
+  assert.ok(codes(loud).includes('clipping'));
+  assert.ok(codes(sine(440, 1, 0.001)).includes('quiet'));
+  assert.ok(codes(new Float32Array(sr)).includes('silent'));
+  assert.ok(codes(sine(440, 1, 0.5).map((x) => x + 0.2)).includes('dc'));
+  assert.ok(codes(sine(300, 1, 0.5)).includes('cut-end'), 'a sine cut mid-wave');
+  assert.ok(codes(sine(300.7, 1, 0.5), { loop: true }).includes('seam'));
+
+  const gap = new Float32Array(sr * 12);
+  gap.set(sine(440, 3, 0.5), 0);
+  gap.set(sine(440, 3, 0.5), sr * 9);
+  assert.ok(codes(gap).includes('gap'));
+
+  const l = sine(220, 1, 0.5);
+  const inv = l.map((x) => -x);
+  assert.ok(lintAudio(l, inv, sr, {}).some((f) => f.code === 'phase'));
+});
+
+test('the spectrogram puts a pure tone on the right row and the picture has the promised size', () => {
+  const sr = 22050;
+  const x = Float32Array.from({ length: sr * 3 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 1000 * i) / sr));
+  const im = renderSpectrogram(x, null, sr, { width: 800 });
+  assert.equal(im.width, 800);
+  assert.equal(im.rgba.length, im.width * im.height * 4);
+  // brightest spectrogram row should be the 1 kHz row: log axis 30 Hz .. fmax, 300 rows, 64 + 4 px of waveform band above
+  let bestRow = 0, best = -1;
+  const x0 = 34 + 400;
+  for (let y = 68; y < 68 + 300; y++) { const k = (y * im.width + x0) * 4; const v = im.rgba[k] + im.rgba[k + 1] + im.rgba[k + 2]; if (v > best) { best = v; bestRow = y - 68; } }
+  const hz = im.fminHz * Math.exp((Math.log(im.fmaxHz / im.fminHz) * (300 - bestRow)) / 300);
+  assert.ok(Math.abs(hz - 1000) / 1000 < 0.05, `brightest row is ${hz.toFixed(0)} Hz`);
 });

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 (2026-12-22)
+
+* Every render tool now returns lint findings (clipping, DC offset, silent gaps, level jumps, phase problems, cut-off ends, loop seams).
+* New MCP tool `view_audio`, CLI command `view` and a `view` option on the render tools: a PNG with waveform and spectrogram, so an assistant can see what it cannot hear.
+
 ## 0.3.0 (2026-12-21)
 
 * Five shared themes (Weave, Classic, Cyberpunk, Fantasy, light EGE) and a theme picker; the default look now matches the other tools.

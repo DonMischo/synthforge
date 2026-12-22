@@ -30,7 +30,7 @@ Allt är deterministiskt: samma JSON ger samma samplingar i CLI:t, MCP-servern o
 npm install
 npm run dev          # webbgränssnitt på http://127.0.0.1:5273
 npm run electron     # bygger gränssnittet och öppnar det i skrivbordsskalet
-npm test             # 29 tester, bland annat ett riktigt MCP-utbyte
+npm test             # 31 tester, bland annat ett riktigt MCP-utbyte
 npx tsx src/cli.ts compose synthwave --bars 16 --seed 7 --json synth.json
 npm run dist         # installationsprogram för ditt system i release/
 ```

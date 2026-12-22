@@ -34,7 +34,7 @@ SmartScreen and macOS Gatekeeper ask for confirmation on first start (macOS: rig
 npm install
 npm run dev          # web UI at http://127.0.0.1:5273
 npm run electron     # build the UI and open it in the desktop shell
-npm test             # 29 tests, including a real MCP round trip
+npm test             # 31 tests, including a real MCP round trip
 npx tsx src/cli.ts compose synthwave --bars 16 --seed 7 --json synth.json
 npm run dist         # installers for your OS into release/
 ```
@@ -59,7 +59,10 @@ Tools: `describe_format`, `list_patches`, `get_patch`, `render_note`, `make_sfx`
 
 Files are written to `out/` (override with `SYNTHFORGE_OUT`); paths outside it are refused unless
 `SYNTHFORGE_ALLOW_ABS=1`. An assistant cannot listen, so every render returns measurements: peak, RMS, detected
-pitch, spectral centroid, band energy, and per-track loudness in `mix_report`.
+pitch, spectral centroid, band energy, per-track loudness in `mix_report`, and a **lint** list (clipping, DC offset,
+silent gaps, level jumps, phase problems, a click at the end or at the loop seam). Add `view: true` to a render, or call
+`view_audio` on any WAV, to get a **picture**: waveform on top, spectrogram below (log frequency axis), so the assistant
+can see sweeps, wobble speed and gaps. CLI: `npm run cli -- view file.wav`.
 
 ## Game sound pack (example)
 

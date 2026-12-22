@@ -11,3 +11,5 @@ export * from './compose';
 export * from './wav';
 export * from './encode';
 export * from './analyze';
+export * from './lint';
+export * from './spectrogram';

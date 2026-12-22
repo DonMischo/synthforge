@@ -3,10 +3,12 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { analyze } from '../core/analyze';
+import { lintAudio, type LintOpts } from '../core/lint';
+import { renderSpectrogram } from '../core/spectrogram';
 import { BANK, FAMILIES, getPatch, listPatches } from '../core/bank';
 import { STYLES, SCALES, composeSong } from '../core/compose';
 import { SFX_KINDS, makeSfx, renderSfx } from '../core/sfx';
@@ -15,11 +17,18 @@ import { autoBalance, mixReport, renderPatch, renderSong, songSeconds } from '..
 import type { Patch, SfxDef, Song, Stereo } from '../core/types';
 import { AUDIO_FORMATS, FORMAT_INFO, formatFromName, withExt, type AudioFormat, type EncodeOpts } from '../core/encode';
 import { NEXUS_MUSIC, NEXUS_SFX, nexusSfxDef, nexusSong } from '../game/nexus';
-import { OUT_DIR, ROOT, readJsonFile, readWavFile, resolveOut, writeAudioFile, writeJsonFile } from '../node/io';
+import { OUT_DIR, ROOT, encodePng, readJsonFile, readWavFile, resolveOut, writeAudioFile, writeJsonFile } from '../node/io';
 
-const server = new McpServer({ name: 'synthforge', version: '0.3.0' });
+const server = new McpServer({ name: 'synthforge', version: '0.3.1' });
 
-const text = (v: unknown) => ({ content: [{ type: 'text' as const, text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }] });
+// A render can ask for a picture of its result; it waits here until the tool reply is built.
+let pendingImage: Buffer | null = null;
+const text = (v: unknown) => {
+  const content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[] = [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }];
+  if (pendingImage) content.push({ type: 'image', data: pendingImage.toString('base64'), mimeType: 'image/png' });
+  pendingImage = null;
+  return { content };
+};
 const fail = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: `error: ${(e as Error).message}` }] });
 const guard =
   <A>(fn: (a: A) => unknown | Promise<unknown>) =>
@@ -33,7 +42,8 @@ const guard =
 
 const slug = (s: string) => s.replace(/[^\w.-]+/g, '_').slice(0, 60);
 const sr = z.number().int().min(8000).max(96000).optional().describe('sample rate, default 44100');
-const outName = z.string().optional().describe('output file, relative to out/ (default: generated name; its extension picks the format when `format` is not given)');
+const view = z.boolean().optional().describe('also return a picture of the result (waveform on top, spectrogram below: time left to right, frequency on a log axis 30 Hz to 16 kHz, brighter = louder) and save it as a PNG next to the audio file');
+const outName = z.string().optional().describe('output file, relative to out/ (default: generated name; its extension picks the format when \`format\` is not given)');
 /** export options shared by every tool that writes audio */
 const exportSchema = {
   format: z.enum(AUDIO_FORMATS).optional().describe('file format: wav (default), aiff, flac (lossless, smaller), mp3, ogg (Vorbis; gapless, best for game loops)'),
@@ -43,12 +53,12 @@ const exportSchema = {
 };
 type ExportArgs = { format?: AudioFormat; bits?: number; quality?: number; bitrate?: number; out?: string };
 
-async function save(st: Stereo, a: ExportArgs, fallback: string, mono = false) {
+async function save(st: Stereo, a: ExportArgs, fallback: string, mono = false, o: LintOpts & { view?: boolean } = {}) {
   const format = a.format ?? (a.out ? formatFromName(a.out) : null) ?? 'wav';
   const opts: EncodeOpts = { format, bits: a.bits, quality: a.quality, bitrate: a.bitrate, mono };
   const path = await writeAudioFile(resolveOut(a.out ? withExt(a.out, format) : undefined, withExt(fallback, format)), st, opts);
   const s = analyze(st.l, st.r, st.sr);
-  return {
+  const info: Record<string, unknown> = {
     file: path,
     format,
     bytes: statSync(path).size,
@@ -59,7 +69,18 @@ async function save(st: Stereo, a: ExportArgs, fallback: string, mono = false) {
     centroidHz: s.centroidHz,
     bands: s.bands,
     clipped: s.clipped,
+    lint: lintAudio(st.l, st.r, st.sr, { loop: o.loop, kind: o.kind }),
   };
+  if (o.view) {
+    const im = renderSpectrogram(st.l, st.r, st.sr);
+    const png = encodePng(im.rgba, im.width, im.height);
+    const pngPath = path.replace(/\.(wav|aiff?|flac|mp3|ogg|oga)$/i, '') + '.png';
+    writeFileSync(pngPath, png);
+    info.image = pngPath;
+    info.imageGuide = `0 to ${im.endSec} s, ticks every ${im.ticks.length > 1 ? +(im.ticks[1] - im.ticks[0]).toFixed(3) : im.endSec} s; frequency ${im.fminHz} Hz to ${im.fmaxHz} Hz on a log axis (labels 50, 100, 200, 500, 1k, 2k, 5k, 10k); brightest pixel = ${im.refDb} dB, ${im.rangeDb} dB range; top strip: peak (blue) and RMS (light) of the waveform.`;
+    pendingImage = png;
+  }
+  return info;
 }
 
 function loadSong(song: unknown, file: string | undefined): Song {
@@ -109,13 +130,14 @@ server.registerTool(
       seed: z.number().int().optional(),
       sample_rate: sr,
       out: outName,
+      view,
       ...exportSchema,
     },
   },
-  guard((a: ExportArgs & { patch: string | Record<string, unknown>; note?: string; duration?: number; velocity?: number; seed?: number; sample_rate?: number; out?: string }) => {
+  guard((a: ExportArgs & { view?: boolean; patch: string | Record<string, unknown>; note?: string; duration?: number; velocity?: number; seed?: number; sample_rate?: number; out?: string }) => {
     const p = typeof a.patch === 'string' ? getPatch(a.patch) : (a.patch as unknown as Patch);
     const st = renderPatch(p, { note: a.note ?? 'A4', dur: a.duration ?? 1, vel: a.velocity ?? 0.8, sr: a.sample_rate, seed: a.seed });
-    return save(st, a, `note_${slug(typeof a.patch === 'string' ? a.patch : 'custom')}_${a.note ?? 'A4'}.wav`);
+    return save(st, a, `note_${slug(typeof a.patch === 'string' ? a.patch : 'custom')}_${a.note ?? 'A4'}.wav`, false, { kind: 'sfx', view: a.view });
   }),
 );
 
@@ -132,13 +154,14 @@ server.registerTool(
       mono: z.boolean().optional().describe('write a mono file (typical for game sfx)'),
       sample_rate: sr,
       out: outName,
+      view,
       ...exportSchema,
     },
   },
-  guard(async (a: ExportArgs & { kind: (typeof SFX_KINDS)[number]; seed?: number; pitch?: number; length?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
+  guard(async (a: ExportArgs & { view?: boolean; kind: (typeof SFX_KINDS)[number]; seed?: number; pitch?: number; length?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
     const def = makeSfx(a.kind, a.seed ?? 1, { pitch: a.pitch, length: a.length });
     const st = renderSfx(def, { sr: a.sample_rate, seed: a.seed });
-    const info = await save(st, a, `sfx_${a.kind}_${a.seed ?? 1}.wav`, a.mono);
+    const info = await save(st, a, `sfx_${a.kind}_${a.seed ?? 1}.wav`, a.mono, { kind: 'sfx', loop: def.loop, view: a.view });
     return { ...info, definition: def };
   }),
 );
@@ -164,12 +187,13 @@ server.registerTool(
       mono: z.boolean().optional(),
       sample_rate: sr,
       out: outName,
+      view,
       ...exportSchema,
     },
   },
-  guard((a: ExportArgs & { tones: { hz: number; wave?: string; level?: number; hz2?: number; beat?: number }[]; duration?: number; saturation?: number; loop?: boolean; am_rate?: number; am_depth?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
+  guard((a: ExportArgs & { view?: boolean; tones: { hz: number; wave?: string; level?: number; hz2?: number; beat?: number }[]; duration?: number; saturation?: number; loop?: boolean; am_rate?: number; am_depth?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
     const st = renderTone({ tones: a.tones, dur: a.duration, sat: a.saturation, loop: a.loop, am: a.am_rate ? { rate: a.am_rate, depth: a.am_depth ?? 0.5 } : undefined }, { sr: a.sample_rate });
-    return save(st, a, `tone_${a.tones.map((t) => t.hz).join('_')}hz.wav`, a.mono);
+    return save(st, a, `tone_${a.tones.map((t) => t.hz).join('_')}hz.wav`, a.mono, { kind: 'tone', loop: a.loop, view: a.view });
   }),
 );
 
@@ -178,11 +202,11 @@ server.registerTool(
   {
     title: 'Render a custom sound effect definition',
     description: 'Renders an SfxDef (layers of oscillators, FM, noise and metal with pitch sweeps, filters and effects) to an audio file (WAV by default). See describe_format.',
-    inputSchema: { definition: z.object({ layers: z.array(z.object({ type: z.string(), dur: z.number() }).passthrough()) }).passthrough(), seed: z.number().int().optional(), mono: z.boolean().optional(), sample_rate: sr, out: outName, ...exportSchema },
+    inputSchema: { definition: z.object({ layers: z.array(z.object({ type: z.string(), dur: z.number() }).passthrough()) }).passthrough(), seed: z.number().int().optional(), mono: z.boolean().optional(), sample_rate: sr, out: outName, view, ...exportSchema },
   },
-  guard((a: ExportArgs & { definition: Record<string, unknown>; seed?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
+  guard((a: ExportArgs & { view?: boolean; definition: Record<string, unknown>; seed?: number; mono?: boolean; sample_rate?: number; out?: string }) => {
     const st = renderSfx(a.definition as unknown as SfxDef, { sr: a.sample_rate, seed: a.seed });
-    return save(st, a, 'sfx_custom.wav', a.mono);
+    return save(st, a, 'sfx_custom.wav', a.mono, { kind: 'sfx', loop: (a.definition as { loop?: boolean }).loop, view: a.view });
   }),
 );
 
@@ -203,11 +227,12 @@ server.registerTool(
       render: z.boolean().optional().describe('also render the WAV (default true)'),
       sample_rate: sr,
       out: outName,
+      view,
       ...exportSchema,
       out_json: z.string().optional().describe('song json path relative to out/'),
     },
   },
-  guard(async (a: ExportArgs & { style: (typeof STYLES)[number]; key?: string; scale?: string; bpm?: number; bars?: number; seed?: number; intro?: boolean; loop?: boolean; render?: boolean; sample_rate?: number; out?: string; out_json?: string }) => {
+  guard(async (a: ExportArgs & { view?: boolean; style: (typeof STYLES)[number]; key?: string; scale?: string; bpm?: number; bars?: number; seed?: number; intro?: boolean; loop?: boolean; render?: boolean; sample_rate?: number; out?: string; out_json?: string }) => {
     const song = composeSong({ style: a.style, key: a.key, scale: a.scale, bpm: a.bpm, bars: a.bars, seed: a.seed, intro: a.intro, loop: a.loop });
     const base = `${a.style}_${song.meta?.key}_${song.bpm}bpm_s${song.seed}`;
     const jsonPath = writeJsonFile(resolveOut(a.out_json, `${base}.json`), song);
@@ -222,7 +247,7 @@ server.registerTool(
     };
     if (a.render === false) return summary;
     const st = renderSong(song, { sr: a.sample_rate });
-    return { ...summary, audio: await save(st, a, `${base}.wav`) };
+    return { ...summary, audio: await save(st, a, `${base}.wav`, false, { kind: 'music', loop: a.loop, view: a.view }) };
   }),
 );
 
@@ -231,12 +256,12 @@ server.registerTool(
   {
     title: 'Render a song JSON',
     description: 'Renders a song (object, or a .json file under out/) to audio (WAV by default). Use this after editing a composed song or writing one by hand.',
-    inputSchema: { song: z.object({ bpm: z.number(), bars: z.number(), tracks: z.array(z.object({ name: z.string() }).passthrough()) }).passthrough().optional(), file: z.string().optional(), sample_rate: sr, out: outName, ...exportSchema },
+    inputSchema: { song: z.object({ bpm: z.number(), bars: z.number(), tracks: z.array(z.object({ name: z.string() }).passthrough()) }).passthrough().optional(), file: z.string().optional(), sample_rate: sr, out: outName, view, ...exportSchema },
   },
-  guard((a: ExportArgs & { song?: Record<string, unknown>; file?: string; sample_rate?: number; out?: string }) => {
+  guard((a: ExportArgs & { view?: boolean; song?: Record<string, unknown>; file?: string; sample_rate?: number; out?: string }) => {
     const song = loadSong(a.song, a.file);
     const st = renderSong(song, { sr: a.sample_rate });
-    return save(st, a, `${slug(song.title ?? 'song')}.wav`);
+    return save(st, a, `${slug(song.title ?? 'song')}.wav`, false, { kind: 'music', loop: song.loop, view: a.view });
   }),
 );
 
@@ -262,7 +287,37 @@ server.registerTool(
   { title: 'Measure a WAV file', description: 'Peak, RMS, DC offset, NaN check, clipping, detected pitch, spectral centroid and band energies of a WAV under out/.', inputSchema: { file: z.string().describe('path relative to out/') } },
   guard((a: { file: string }) => {
     const w = readWavFile(resolveOut(a.file, a.file));
-    return analyze(w.l, w.r, w.sr);
+    return { ...analyze(w.l, w.r, w.sr), lint: lintAudio(w.l, w.r, w.sr, {}) };
+  }),
+);
+
+server.registerTool(
+  'view_audio',
+  {
+    title: 'Look at a WAV file',
+    description: 'Returns a picture of a WAV under out/: waveform (peak and RMS) on top, spectrogram below (time left to right, frequency on a log axis from 30 Hz to 16 kHz, brighter = louder). Use it to see what you cannot hear: sweeps, wobble speed, gaps, clipping, a missing top end, where energy sits. Zoom into a section with start and end. Also returns the lint findings for that section.',
+    inputSchema: {
+      file: z.string().describe('path relative to out/'),
+      start: z.number().min(0).optional().describe('seconds'),
+      end: z.number().min(0).optional().describe('seconds'),
+      width: z.number().int().min(300).max(2400).optional().describe('image width in pixels, default 1100'),
+      range: z.number().min(30).max(120).optional().describe('dynamic range of the spectrogram in dB, default 80'),
+    },
+  },
+  guard((a: { file: string; start?: number; end?: number; width?: number; range?: number }) => {
+    const w = readWavFile(resolveOut(a.file, a.file));
+    const im = renderSpectrogram(w.l, w.r, w.sr, { start: a.start, end: a.end, width: a.width, range: a.range });
+    const png = encodePng(im.rgba, im.width, im.height);
+    pendingImage = png;
+    const from = Math.floor(im.startSec * w.sr), to = Math.ceil(im.endSec * w.sr);
+    const section = { l: w.l.subarray(from, to), r: w.r ? w.r.subarray(from, to) : null };
+    return {
+      file: a.file,
+      section: { startSec: im.startSec, endSec: im.endSec },
+      guide: `time ticks at ${im.ticks.join(', ')} s; frequency ${im.fminHz} Hz to ${im.fmaxHz} Hz on a log axis (labels 50, 100, 200, 500, 1k, 2k, 5k, 10k); brightest pixel = ${im.refDb} dB, ${im.rangeDb} dB range; top strip: peak (blue) and RMS (light) of the waveform.`,
+      stats: analyze(section.l, section.r, w.sr),
+      lint: lintAudio(section.l, section.r, w.sr, {}),
+    };
   }),
 );
 

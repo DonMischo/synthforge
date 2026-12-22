@@ -28,7 +28,7 @@ Todo es determinista: el mismo JSON produce las mismas muestras en la CLI, el se
 npm install
 npm run dev          # interfaz web en http://127.0.0.1:5273
 npm run electron     # compila la interfaz y la abre en el contenedor de escritorio
-npm test             # 29 pruebas, incluido un intercambio MCP real
+npm test             # 31 pruebas, incluido un intercambio MCP real
 npx tsx src/cli.ts compose synthwave --bars 16 --seed 7 --json synth.json
 npm run dist         # instaladores para tu sistema en release/
 ```

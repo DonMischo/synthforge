@@ -30,7 +30,7 @@ Alles ist deterministisch: Dasselbe JSON ergibt im CLI, im MCP-Server und im Bro
 npm install
 npm run dev          # Web-Oberfläche unter http://127.0.0.1:5273
 npm run electron     # UI bauen und in der Desktop-Hülle öffnen
-npm test             # 29 Tests, darunter ein echter MCP-Durchlauf
+npm test             # 31 Tests, darunter ein echter MCP-Durchlauf
 npx tsx src/cli.ts compose synthwave --bars 16 --seed 7 --json synth.json
 npm run dist         # Installer für dein Betriebssystem nach release/
 ```
